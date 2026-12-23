@@ -1,0 +1,23 @@
+{
+	"name": "@syncfusion/ej2-collaborator",
+	"version": "36.1.28",
+	"description": "Reusable collaborative editing package for Document Editor, PDF Viewer and Spreadsheet",
+	"author": "Syncfusion Inc.",
+	"license": "SEE LICENSE IN license",
+	"main": "./dist/ej2-collaborator.umd.min.js",
+	"module": "./index.js",
+	"es2015": "./dist/es6/ej2-collaborator.es5.js",
+	"keywords": [
+		"syncfusion",
+		"documenteditor",
+		"collaboration",
+		"signalr"
+	],
+	"dependencies": {
+		"@microsoft/signalr": "10.0.11"
+	},
+	"scripts": {
+		"build": "gulp build"
+	},
+	"typings": "index.d.ts"
+}

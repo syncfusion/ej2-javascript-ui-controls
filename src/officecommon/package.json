@@ -1,0 +1,34 @@
+{
+	"name": "@syncfusion/ej2-office-common",
+	"version": "36.1.28",
+	"description": "The EJ2 Office Common library provides shared OOXML codecs and domain models used across EJ2 Office JavaScript libraries.",
+	"author": "Syncfusion Inc.",
+	"license": "SEE LICENSE IN license",
+	"main": "./dist/ej2-office-common.umd.min.js",
+	"module": "./index.js",
+	"es2015": "./dist/es6/ej2-office-common.es5.js",
+	"typings": "index.d.ts",
+	"scripts": {
+		"build": "gulp build"
+	},
+	"config": {
+		"ghooks": {
+			"pre-commit": "gulp pre-commit",
+			"pre-push": "gulp pre-push",
+			"commit-msg": "gulp commit-msg"
+		}
+	},
+	"keywords": [
+		"ej2",
+		"syncfusion",
+		"ej2-office-common",
+		"javascript",
+		"typescript",
+		"ooxml",
+		"document-processing"
+	],
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/syncfusion/ej2-javascript-ui-controls/tree/master/controls/office-common"
+	}
+}

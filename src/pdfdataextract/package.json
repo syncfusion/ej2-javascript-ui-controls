@@ -1,0 +1,37 @@
+{
+	"name": "@syncfusion/ej2-pdf-data-extract",
+	"version": "36.1.28",
+	"description": "This repository provides advanced support for data extraction from PDF documents",
+	"author": "Syncfusion Inc.",
+	"license": "SEE LICENSE IN license",
+	"main": "./dist/ej2-pdf-data-extract.umd.min.js",
+	"module": "./index.js",
+	"es2015": "./dist/es6/ej2-pdf-data-extract.es5.js",
+	"dependencies": {
+		"@syncfusion/ej2-base": "*",
+		"@syncfusion/ej2-compression": "*",
+		"@syncfusion/ej2-pdf": "*"
+	},
+	"keywords": [
+		"ej2",
+		"syncfusion",
+		"JavaScript",
+		"TypeScript",
+		"pdf"
+	],
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/syncfusion/ej2-pdf.git"
+	},
+	"scripts": {
+		"build": "gulp build"
+	},
+	"config": {
+		"ghooks": {
+			"pre-commit": "gulp pre-commit",
+			"pre-push": "gulp pre-push",
+			"commit-msg": "gulp commit-msg"
+		}
+	},
+	"typings": "index.d.ts"
+}

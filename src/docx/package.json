@@ -1,0 +1,45 @@
+{
+	"name": "@syncfusion/ej2-docx",
+	"version": "36.1.28",
+	"description": "The EJ2 DOCX library enables the creation, editing, and manipulation of Word documents in JavaScript.",
+	"author": "Syncfusion Inc.",
+	"license": "SEE LICENSE IN license",
+	"main": "./dist/ej2-docx.umd.min.js",
+	"module": "./index.js",
+	"es2015": "./dist/es6/ej2-docx.es5.js",
+	"typings": "index.d.ts",
+	"dependencies": {
+		"@syncfusion/ej2-base": "*",
+		"@syncfusion/ej2-compression": "*",
+		"@syncfusion/ej2-office-common": "*",
+		"@syncfusion/ej2-xlsx": "*"
+	},
+	"scripts": {
+		"build": "gulp build"
+	},
+	"config": {
+		"ghooks": {
+			"pre-commit": "gulp pre-commit",
+			"pre-push": "gulp pre-push",
+			"commit-msg": "gulp commit-msg"
+		}
+	},
+	"keywords": [
+		"ej2",
+		"syncfusion",
+		"ej2-docx",
+		"web-components",
+		"javascript",
+		"typescript",
+		"word",
+		"docx",
+		"ooxml",
+		"document-processing"
+	],
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/syncfusion/ej2-javascript-ui-controls/tree/master/controls/docx"
+	},
+	"sideEffects": false,
+	"homepage": "https://www.syncfusion.com/document-sdk"
+}

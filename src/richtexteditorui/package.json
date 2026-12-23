@@ -1,0 +1,61 @@
+{
+	"name": "@syncfusion/ej2-richtexteditor-ui",
+	"version": "36.1.28",
+	"description": "Modern JavaScript rich text editor (WYSIWYG) built on ProseMirror, with AI assistant, real-time collaboration, comments, track changes and Markdown support.",
+	"author": "Syncfusion Inc.",
+	"license": "SEE LICENSE IN license",
+	"module": "./index.js",
+	"es2015": "./dist/es6/ej2-richtexteditor-ui.es5.js",
+	"main": "./dist/ej2-richtexteditor-ui.umd.min.js",
+	"scripts": {
+		"build": "gulp build"
+	},
+	"keywords": [
+		"syncfusion",
+		"ej2",
+		"rich text editor",
+		"rich-text-editor",
+		"richtext",
+		"rte",
+		"wysiwyg",
+		"wysiwyg editor",
+		"html editor",
+		"text editor",
+		"editor",
+		"javascript",
+		"typescript",
+		"modern rich text editor",
+		"contenteditable",
+		"prosemirror",
+		"headless editor",
+		"markdown editor",
+		"ai editor",
+		"ai writing assistant",
+		"collaborative editing",
+		"real-time collaboration",
+		"track changes",
+		"comments",
+		"version history",
+		"mentions",
+		"slash commands"
+	],
+	"dependencies": {
+		"@syncfusion/ej2-base": "*",
+		"@syncfusion/ej2-buttons": "*",
+		"@syncfusion/ej2-dropdowns": "*",
+		"@syncfusion/ej2-emoji-picker": "*",
+		"@syncfusion/ej2-headless-editor": "*",
+		"@syncfusion/ej2-inputs": "*",
+		"@syncfusion/ej2-interactive-chat": "*",
+		"@syncfusion/ej2-layouts": "*",
+		"@syncfusion/ej2-lists": "*",
+		"@syncfusion/ej2-navigations": "*",
+		"@syncfusion/ej2-popups": "*",
+		"@syncfusion/ej2-progressbar": "*",
+		"@syncfusion/ej2-splitbuttons": "*"
+	},
+	"overrides": {
+		"typescript": "4.9"
+	},
+	"typings": "index.d.ts"
+}

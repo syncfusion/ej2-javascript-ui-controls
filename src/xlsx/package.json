@@ -1,0 +1,32 @@
+{
+	"name": "@syncfusion/ej2-xlsx",
+	"version": "35.1.37",
+	"description": "Syncfusion EJ2 XLSX - Programmatic XLSX/OOXML class library for JavaScript and TypeScript",
+	"author": "Syncfusion Inc.",
+	"license": "SEE LICENSE IN license",
+	"main": "./dist/ej2-xlsx.umd.min.js",
+	"module": "./index.js",
+	"es2015": "./dist/es6/ej2-xlsx.es5.js",
+	"typings": "index.d.ts",
+	"dependencies": {
+		"@syncfusion/ej2-base": "*",
+		"@syncfusion/ej2-calculate": "*",
+		"@syncfusion/ej2-compression": "*",
+		"@syncfusion/ej2-office-common": "*"
+	},
+	"scripts": {
+		"build": "gulp build"
+	},
+	"keywords": [
+		"ej2",
+		"syncfusion",
+		"xlsx",
+		"excel",
+		"spreadsheet",
+		"workbook"
+	],
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/syncfusion/ej2-javascript-ui-controls/tree/master/controls/xlsx"
+	}
+}

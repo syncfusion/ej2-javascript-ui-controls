@@ -1,0 +1,24 @@
+{
+	"name": "@syncfusion/ej2-data",
+	"version": "36.1.28",
+	"description": "Essential JS 2 DataManager",
+	"author": "Syncfusion Inc.",
+	"license": "SEE LICENSE IN license",
+	"main": "./dist/ej2-data.umd.min.js",
+	"module": "./index.js",
+	"es2015": "./dist/es6/ej2-data.es5.js",
+	"dependencies": {
+		"@syncfusion/ej2-base": "*"
+	},
+	"scripts": {
+		"build": "gulp build"
+	},
+	"config": {
+		"ghooks": {
+			"pre-commit": "gulp pre-commit",
+			"pre-push": "gulp pre-push",
+			"commit-msg": "gulp commit-msg"
+		}
+	},
+	"typings": "index.d.ts"
+}

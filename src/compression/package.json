@@ -1,0 +1,24 @@
+{
+	"name": "@syncfusion/ej2-compression",
+	"version": "36.1.28",
+	"description": "Essential JS 2 Compression library",
+	"author": "Syncfusion Inc.",
+	"license": "SEE LICENSE IN license",
+	"dependencies": {
+		"@syncfusion/ej2-file-utils": "*"
+	},
+	"main": "./dist/ej2-compression.umd.min.js",
+	"module": "./index.js",
+	"es2015": "./dist/es6/ej2-compression.es5.js",
+	"scripts": {
+		"build": "gulp build"
+	},
+	"config": {
+		"ghooks": {
+			"pre-commit": "gulp pre-commit",
+			"pre-push": "gulp pre-push",
+			"commit-msg": "gulp commit-msg"
+		}
+	},
+	"typings": "index.d.ts"
+}

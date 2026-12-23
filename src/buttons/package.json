@@ -1,0 +1,58 @@
+{
+	"name": "@syncfusion/ej2-buttons",
+	"version": "36.1.28",
+	"description": "A package of feature-rich Essential JS 2 components such as Button, CheckBox, RadioButton and Switch.",
+	"author": "Syncfusion Inc.",
+	"license": "SEE LICENSE IN license",
+	"main": "./dist/ej2-buttons.umd.min.js",
+	"module": "./index.js",
+	"es2015": "./dist/es6/ej2-buttons.es5.js",
+	"dependencies": {
+		"@syncfusion/ej2-base": "*"
+	},
+	"scripts": {
+		"build": "gulp build"
+	},
+	"keywords": [
+		"ej2",
+		"syncfusion",
+		"JavaScript",
+		"TypeScript",
+		"ej2-buttons",
+		"button",
+		"ej2 button",
+		"checkbox",
+		"ej2 checkbox",
+		"checkboxes",
+		"radio button",
+		"radiobutton",
+		"radiobuttons",
+		"ej2 radiobutton",
+		"switch",
+		"ej2 switch",
+		"primary button",
+		"flat button",
+		"round button",
+		"icon button",
+		"togglebutton",
+		"toggle button",
+		"form control",
+		"form controls",
+		"input",
+		"floating action button",
+		"floating button",
+		"fab"
+	],
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/syncfusion/ej2-javascript-ui-controls.git"
+	},
+	"config": {
+		"ghooks": {
+			"pre-commit": "gulp pre-commit",
+			"pre-push": "gulp pre-push",
+			"commit-msg": "gulp commit-msg"
+		}
+	},
+	"typings": "index.d.ts"
+}

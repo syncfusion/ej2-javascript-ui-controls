@@ -1,0 +1,47 @@
+{
+	"name": "@syncfusion/ej2-querybuilder",
+	"version": "36.1.28",
+	"description": "Essential JS 2 QueryBuilder",
+	"author": "Syncfusion Inc.",
+	"license": "SEE LICENSE IN license",
+	"main": "./dist/ej2-querybuilder.umd.min.js",
+	"module": "./index.js",
+	"es2015": "./dist/es6/ej2-querybuilder.es5.js",
+	"dependencies": {
+		"@syncfusion/ej2-base": "*",
+		"@syncfusion/ej2-buttons": "*",
+		"@syncfusion/ej2-calendars": "*",
+		"@syncfusion/ej2-dropdowns": "*",
+		"@syncfusion/ej2-inputs": "*",
+		"@syncfusion/ej2-splitbuttons": "*"
+	},
+	"keywords": [
+		"ej2",
+		"syncfusion",
+		"JavaScript",
+		"TypeScript",
+		"query builder",
+		"querybuilder",
+		"query designer",
+		"filter",
+		"syncfusion filter",
+		"javascript query builder",
+		"typescript query builder",
+		"syncfusion query builder"
+	],
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/syncfusion/ej2-javascript-ui-controls/tree/master/controls/querybuilder"
+	},
+	"scripts": {
+		"build": "gulp build"
+	},
+	"config": {
+		"ghooks": {
+			"pre-commit": "gulp pre-commit",
+			"pre-push": "gulp pre-push",
+			"commit-msg": "gulp commit-msg"
+		}
+	},
+	"typings": "index.d.ts"
+}

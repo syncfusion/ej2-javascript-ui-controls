@@ -1,0 +1,53 @@
+{
+	"name": "@syncfusion/ej2-headless-editor",
+	"version": "36.1.28",
+	"description": "Feature Headless Editor control with built in support editing, formatting content.",
+	"author": "Syncfusion Inc.",
+	"license": "SEE LICENSE IN license",
+	"main": "./dist/ej2-headless-editor.umd.min.js",
+	"module": "./index.js",
+	"es2015": "./dist/es6/ej2-headless-editor.es5.js",
+	"typings": "index.d.ts",
+	"dependencies": {
+		"@syncfusion/ej2-base": "*",
+		"@syncfusion/ej2-markdown-converter": "*",
+		"prosemirror-changeset": "2.4.4",
+		"prosemirror-commands": "1.7.2",
+		"prosemirror-history": "1.5.0",
+		"prosemirror-inputrules": "1.5.1",
+		"prosemirror-keymap": "1.2.3",
+		"prosemirror-model": "1.25.12",
+		"prosemirror-schema-basic": "1.2.4",
+		"prosemirror-schema-list": "1.5.1",
+		"prosemirror-search": "1.1.1",
+		"prosemirror-state": "1.4.4",
+		"prosemirror-tables": "1.8.5",
+		"prosemirror-transform": "1.12.2",
+		"prosemirror-view": "1.42.6"
+	},
+	"keywords": [
+		"ej2",
+		"syncfusion",
+		"headlesseditor",
+		"editor"
+	],
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/syncfusion/ej2-javascript-ui-controls.git"
+	},
+	"scripts": {
+		"build": "gulp build"
+	},
+	"overrides": {
+		"typescript": "4.9",
+		"lib0": "0.2.98"
+	},
+	"peerDependencies": {
+		"yjs": ">=13.5.38 <14.0.0"
+	},
+	"peerDependenciesMeta": {
+		"yjs": {
+			"optional": true
+		}
+	}
+}

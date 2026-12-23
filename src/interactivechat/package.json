@@ -1,0 +1,60 @@
+{
+	"name": "@syncfusion/ej2-interactive-chat",
+	"version": "36.1.28",
+	"description": "Essential JS 2 Component",
+	"author": "Syncfusion Inc.",
+	"license": "SEE LICENSE IN license",
+	"main": "./dist/ej2-interactive-chat.umd.min.js",
+	"module": "./index.js",
+	"es2015": "./dist/es6/ej2-interactive-chat.es5.js",
+	"typings": "index.d.ts",
+	"dependencies": {
+		"@syncfusion/ej2-base": "*",
+		"@syncfusion/ej2-dropdowns": "*",
+		"@syncfusion/ej2-inputs": "*",
+		"@syncfusion/ej2-layouts": "*",
+		"@syncfusion/ej2-markdown-converter": "*",
+		"@syncfusion/ej2-navigations": "*",
+		"@syncfusion/ej2-notifications": "*",
+		"@syncfusion/ej2-popups": "*",
+		"@syncfusion/ej2-progressbar": "*",
+		"@syncfusion/ej2-splitbuttons": "*",
+		"katex": "0.18.7",
+		"mermaid": "10.9.8"
+	},
+	"keywords": [
+		"ej2",
+		"syncfusion",
+		"ej2-interactive-chat",
+		"ej2-interactive-chat-components",
+		"assistant",
+		"openai",
+		"ai",
+		"chat",
+		"chatbot",
+		"copilot",
+		"ai-chat",
+		"ai-chatbot",
+		"ai-assistant",
+		"ai-copilot",
+		"chatgpt",
+		"gpt4",
+		"gpt-4",
+		"conversational-ui",
+		"conversational-ai"
+	],
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/essential-studio/ej2-interactive-chat-components.git"
+	},
+	"scripts": {
+		"build": "gulp build"
+	},
+	"config": {
+		"hooks": {
+			"pre-commit": "gulp pre-commit",
+			"pre-push": "gulp pre-push",
+			"commit-msg": "gulp commit-msg"
+		}
+	}
+}
