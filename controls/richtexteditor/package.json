@@ -1,0 +1,57 @@
+{
+	"name": "@syncfusion/ej2-richtexteditor",
+	"version": "36.1.28",
+	"description": "Essential JS 2 RichTextEditor component",
+	"author": "Syncfusion Inc.",
+	"license": "SEE LICENSE IN license",
+	"main": "./dist/ej2-richtexteditor.umd.min.js",
+	"module": "./index.js",
+	"es2015": "./dist/es6/ej2-richtexteditor.es5.js",
+	"dependencies": {
+		"@syncfusion/ej2-base": "*",
+		"@syncfusion/ej2-buttons": "*",
+		"@syncfusion/ej2-dropdowns": "*",
+		"@syncfusion/ej2-filemanager": "*",
+		"@syncfusion/ej2-inputs": "*",
+		"@syncfusion/ej2-interactive-chat": "*",
+		"@syncfusion/ej2-markdown-converter": "*",
+		"@syncfusion/ej2-navigations": "*",
+		"@syncfusion/ej2-popups": "*",
+		"@syncfusion/ej2-splitbuttons": "*"
+	},
+	"keywords": [
+		"ej2",
+		"syncfusion",
+		"HTML5-rich-text-editor",
+		"wysiwyg-html-editor",
+		"rich-text-editor",
+		"markdown-editor",
+		"wysiwyg-markdown-editor",
+		"editor",
+		"rich text editor",
+		"editing",
+		"rich text",
+		"rich editor",
+		"text editor",
+		"contenteditable",
+		"wysiwyg",
+		"html",
+		"text",
+		"markdown"
+	],
+	"repository": {
+		"type": "git",
+		"url": "https://github.com/syncfusion/ej2-javascript-ui-controls.git"
+	},
+	"scripts": {
+		"build": "gulp build"
+	},
+	"config": {
+		"ghooks": {
+			"pre-commit": "gulp pre-commit",
+			"pre-push": "gulp pre-push",
+			"commit-msg": "gulp commit-msg"
+		}
+	},
+	"typings": "index.d.ts"
+}
